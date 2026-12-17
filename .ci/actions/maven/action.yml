@@ -54,9 +54,11 @@ runs:
         ok=
         for url in \
           "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$V/apache-maven-$V-bin.tar.gz" \
-          "https://archive.apache.org/dist/maven/maven-3/$V/binaries/apache-maven-$V-bin.tar.gz"; do
+          "https://archive.apache.org/dist/maven/maven-${V%%.*}/$V/binaries/apache-maven-$V-bin.tar.gz"; do
           rm -f "$tgz"
-          curl -fsSL --retry 5 --retry-delay 15 -o "$tgz" "$url" || true
+          # bounded: curl otherwise honors any Retry-After and can wait on a stalled transfer indefinitely
+          curl -fsSL --retry 5 --retry-delay 15 --retry-connrefused --retry-max-time 180 \
+            --connect-timeout 15 --max-time 120 -o "$tgz" "$url" || true
           # check the file rather than curl's exit status: some curl versions return 0 on HTTP errors with --retry
           if [ -s "$tgz" ] && gzip -t "$tgz" 2>/dev/null; then ok=1; break; fi
         done
