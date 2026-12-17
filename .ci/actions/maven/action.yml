@@ -34,6 +34,37 @@ runs:
         distribution: 'temurin'
         java-version: ${{ inputs.java-version }}
         check-latest: true
+    # stCarolas/setup-maven downloads Maven from Maven Central only once, with no retry,
+    # so a single 429 (rate limit) fails the job. Put Maven into the tool cache beforehand,
+    # with retries and an archive.apache.org fallback; setup-maven then finds it and skips its download.
+    # Best effort: if this step fails, setup-maven downloads Maven as before.
+    - name: Prefetch Maven
+      if: ${{ runner.os != 'Windows' }}
+      continue-on-error: true
+      shell: bash
+      env:
+        V: ${{ inputs.maven-version }}
+        RUNNER_ARCH: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+        arch=$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')  # same as os.arch() used by @actions/tool-cache
+        cache="$RUNNER_TOOL_CACHE/maven/$V"
+        if [ -f "$cache/$arch.complete" ]; then echo "Maven $V is already in the tool cache"; exit 0; fi
+        tgz="$RUNNER_TEMP/apache-maven-$V-bin.tar.gz"
+        ok=
+        for url in \
+          "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$V/apache-maven-$V-bin.tar.gz" \
+          "https://archive.apache.org/dist/maven/maven-3/$V/binaries/apache-maven-$V-bin.tar.gz"; do
+          rm -f "$tgz"
+          curl -fsSL --retry 5 --retry-delay 15 -o "$tgz" "$url" || true
+          # check the file rather than curl's exit status: some curl versions return 0 on HTTP errors with --retry
+          if [ -s "$tgz" ] && gzip -t "$tgz" 2>/dev/null; then ok=1; break; fi
+        done
+        [ -n "$ok" ] || { echo "Failed to download Maven $V"; exit 1; }
+        rm -rf "$cache/$arch"
+        mkdir -p "$cache/$arch"
+        tar -xzf "$tgz" -C "$cache/$arch" --strip-components=1
+        touch "$cache/$arch.complete"
     - name: Set up Maven
       uses: stCarolas/setup-maven@v5.1
       with:
